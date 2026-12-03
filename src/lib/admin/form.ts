@@ -1,7 +1,8 @@
 import "server-only";
 import { asc, eq, sql, type SQL } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
+import { SITE_CONTENT_TAG } from "@/lib/queries";
 import { getDb } from "@/db/client";
 
 /**
@@ -120,6 +121,8 @@ export function orNull(value: string | undefined): string | null {
 
 /** Admin'de yapılan her değişiklik sitenin birçok sayfasını etkiliyor (anasayfa, footer, sitemap…) — hepsini yenile. */
 export function revalidateSite() {
+  // Önce önbellekteki DB sonuçlarını (lib/queries.ts) geçersiz kıl, sonra sayfaları yenile.
+  updateTag(SITE_CONTENT_TAG);
   revalidatePath("/", "layout");
   // Metadata route'ları (sitemap) layout ağacının parçası olmayabilir; ayrıca yenile.
   revalidatePath("/sitemap.xml");

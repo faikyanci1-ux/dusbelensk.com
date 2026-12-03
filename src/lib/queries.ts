@@ -9,6 +9,7 @@
  * getClubInfo() çağırsa da veritabanına tek sorgu gider.
  */
 import { cache } from "react";
+import { unstable_cache } from "next/cache";
 import { asc, desc, eq, gte } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import {
@@ -50,9 +51,23 @@ import type { ProgramGroup } from "@/data/program";
  * istekte yeniden dener (bkz. docs/01-app/02-guides/incremental-static-regeneration.md); derleme
  * sırasında veritabanına ulaşılamazsa da yayın eski içerikle çıkmak yerine başarısız olur.
  */
+/** Admin panelde yapılan her kayıt bu etiketi `updateTag` ile geçersiz kılar (bkz. lib/admin/form.ts). */
+export const SITE_CONTENT_TAG = "site-content";
+
+/*
+ * Neon kotası: sayfalar saatte bir yeniden üretiliyor (layout `revalidate = 3600`, tarihi geçen
+ * maç/etkinlikler gizlensin diye) ve her üretim ~10 sorgu çalıştırıyordu. Botlar her sayfayı ayrı
+ * saatlerde tetiklediği için Neon gün boyu uyanık kalıyor, ücretsiz kota tükenebiliyordu.
+ * Artık her sorgunun sonucu Next veri önbelleğinde tutuluyor: sayfa yeniden üretimi DB'ye gitmez;
+ * DB yalnızca admin kaydında (updateTag) ya da günlük yedek yenilemede okunur.
+ * Hata fırlatılan sonuç önbelleğe alınmaz, yani aşağıdaki "yedek içerik yok" davranışı aynen sürer.
+ */
 async function dbQuery<T>(label: string, query: () => Promise<T>): Promise<T> {
   try {
-    return await query();
+    return await unstable_cache(query, ["db-query", label], {
+      tags: [SITE_CONTENT_TAG],
+      revalidate: 60 * 60 * 24,
+    })();
   } catch (error) {
     console.error(`[${label}] veritabanından okunamadı:`, error);
     throw error;
@@ -235,7 +250,8 @@ export const getFaq = cache(async (): Promise<FaqItem[]> =>
 /** Bugün ve sonrasındaki etkinlikler (yakından uzağa). Tarihi geçenler otomatik gizlenir. */
 export const getUpcomingEvents = cache(async (): Promise<EventItem[]> =>
   dbQuery(
-    "getUpcomingEvents",
+    // Tarih anahtarda: gün değişince yeni sorgu, tarihi geçen etkinlik ertesi gün gizlenir.
+    `getUpcomingEvents:${todayInTurkey()}`,
     async () => {
       const rows = await getDb()
         .select()
